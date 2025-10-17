@@ -115,7 +115,9 @@ export class ShardedRecordManager {
         try {
             const record = await this.loadMainRecord(dictId, '', 0, practiceMode);
             record.currentChapter = chapterNumber;
-            record.currentWordIndex = wordIndex;
+            // 在随机练习模式下，wordIndex 不再准确反映实际进度
+            // 但我们仍然保存一个默认值 0 以保持与现有逻辑的兼容性
+            record.currentWordIndex = 0; // 固定为 0，因为我们使用随机练习模式
             record.lastPracticeTime = new Date().toISOString();
             await this.saveMainRecord(record);
         } catch (error) {

@@ -14,7 +14,7 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
     private recordManager: ShardedRecordManager;
     private currentDictRecord?: DictRecord;
     private currentDictId: string = '';
-
+    
     constructor(private readonly _extensionUri: vscode.Uri, context: vscode.ExtensionContext) {
         this.context = context;
         // 统一使用分片记录管理器
@@ -283,7 +283,6 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
         };
     }
 
-    // 获取当前章节的单词
     // 获取当前章节的单词列表
     private getCurrentChapterWords(): WordData[] {
         const chapterInfo = this.getChapterInfo();
@@ -293,30 +292,43 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
         const endIndex = Math.min(startIndex + chapterInfo.wordsPerChapter, this.wordsData.length);
         
         this.currentChapterWords = this.wordsData.slice(startIndex, endIndex);
+        
         return this.currentChapterWords;
     }
 
-    // 获取当前单词
+    // 获取当前单词（顺序模式）
     private getCurrentWord(): WordData | null {
         const chapterWords = this.getCurrentChapterWords();
-        const wordIndex = Math.min(this.settings.currentWordIndex, chapterWords.length - 1);
-        return chapterWords[wordIndex] || null;
+        
+        // 使用顺序模式，根据当前单词索引获取单词
+        if (this.settings.currentWordIndex >= 0 && this.settings.currentWordIndex < chapterWords.length) {
+            return chapterWords[this.settings.currentWordIndex];
+        }
+        
+        // 默认返回章节中的第一个单词
+        return chapterWords[0] || null;
     }
+
+    // 已移除随机练习状态相关方法
+
+    // 已移除标记单词为已使用的方法
 
     // 更新webview显示
     private updateWebview() {
         if (this._view) {
             const chapterInfo = this.getChapterInfo();
             const currentWord = this.getCurrentWord();
-            const chapterWords = this.getCurrentChapterWords();
+            const chapterWords = this.currentChapterWords.length > 0 ? this.currentChapterWords : this.getCurrentChapterWords();
             
             this._view.webview.postMessage({
                 command: 'updateDisplay',
                 data: {
                     currentWord,
                     chapterInfo,
+                    // 恢复使用 currentWordIndex
                     currentWordIndex: this.settings.currentWordIndex,
-                    currentWordPosition: this.settings.currentWordIndex + 1, // 1-based position
+                    // 移除 currentWordPosition
+                    // currentWordPosition: this.usedWordsInChapter.size + 1, // 1-based position
                     chapterWordsCount: chapterWords.length,
                     settings: this.settings
                 }
@@ -329,11 +341,15 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
         const chapterInfo = this.getChapterInfo();
         if (chapterNumber >= 1 && chapterNumber <= chapterInfo.totalChapters) {
             await updateSetting(this.context, 'currentChapter', chapterNumber);
+            // 恢复更新 currentWordIndex
             await updateSetting(this.context, 'currentWordIndex', 0);
             this.settings.currentChapter = chapterNumber;
             this.settings.currentWordIndex = 0;
             
-            // 更新记录
+            // 移除重置随机练习状态
+            // this.resetRandomPractice();
+            
+            // 更新记录，传递章节号和单词索引
             if (this.currentDictId) {
                 await this.recordManager.updateCurrentPosition(this.currentDictId, chapterNumber, 0, this.settings.practiceMode);
             }
@@ -344,59 +360,34 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
 
     // 下一个单词
     private async nextWord() {
-        const chapterWords = this.getCurrentChapterWords();
-        const nextIndex = this.settings.currentWordIndex + 1;
+        // 确保当前章节单词已加载
+        this.getCurrentChapterWords();
+        const currentWord = this.getCurrentWord();
         
-        if (nextIndex < chapterWords.length) {
-            // 当前章节还有单词，直接跳转
-            await updateSetting(this.context, 'currentWordIndex', nextIndex);
-            this.settings.currentWordIndex = nextIndex;
-            
-            // 更新记录
-            if (this.currentDictId) {
-                await this.recordManager.updateCurrentPosition(
-                    this.currentDictId, 
-                    this.settings.currentChapter, 
-                    nextIndex,
-                    this.settings.practiceMode
-                );
-            }
-            
+        // 移除标记单词为已使用的逻辑
+        // if (currentWord) {
+        //     this.markWordAsUsed(currentWord);
+        // }
+        
+        // 检查是否还有未使用的单词（恢复到顺序模式逻辑）
+        const chapterWords = this.getCurrentChapterWords();
+        if (this.settings.currentWordIndex < chapterWords.length - 1) {
+            // 还有未使用的单词，更新索引
+            this.settings.currentWordIndex++;
+            await updateSetting(this.context, 'currentWordIndex', this.settings.currentWordIndex);
             this.updateWebview();
         } else {
-            // 当前章节已完成，记录章节完成
-            if (this.currentDictId) {
-                await this.recordManager.recordChapterCompletion(
-                    this.currentDictId, 
-                    this.settings.currentChapter,
-                    this.settings.practiceMode
-                );
-            }
-            
-            // 检查单章循环设置
+            // 当前章节所有单词都已练习，检查章节循环设置
             if (this.settings.chapterLoop) {
-                // 单章循环：回到当前章节第一个单词
-                await updateSetting(this.context, 'currentWordIndex', 0);
+                // 单章循环：重置单词索引
                 this.settings.currentWordIndex = 0;
-                
-                // 更新记录
-                if (this.currentDictId) {
-                    await this.recordManager.updateCurrentPosition(
-                        this.currentDictId, 
-                        this.settings.currentChapter, 
-                        0,
-                        this.settings.practiceMode
-                    );
-                }
-                
+                await updateSetting(this.context, 'currentWordIndex', 0);
                 this.updateWebview();
-                // 移除章节循环重新开始的长时间提示
             } else {
                 // 非循环模式：检查是否有下一章
                 const chapterInfo = this.getChapterInfo();
                 if (this.settings.currentChapter < chapterInfo.totalChapters) {
                     await this.switchChapter(this.settings.currentChapter + 1);
-                    // 移除章节完成的长时间提示
                 } else {
                     // 保留所有章节完成的提示，但这种情况较少发生
                     vscode.window.showInformationMessage('所有章节已完成！');
@@ -611,7 +602,7 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
                     break;
                 case 'updateDisplay':
                     if (message.data) {
-                        const { currentWord, chapterInfo, currentWordIndex: newIndex, currentWordPosition, chapterWordsCount, settings } = message.data;
+                        const { currentWord, chapterInfo, currentWordIndex: newIndex, chapterWordsCount, settings } = message.data;
                         if (currentWord) {
                             // 更新当前单词索引和当前单词数据
                             currentWordIndex = newIndex || 0;
@@ -620,11 +611,10 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
                             // 更新练习模式（如果有提供）
                             if (settings && settings.practiceMode) {
                                 practiceMode = settings.practiceMode;
-
                             }
                             
                             // 更新章节信息
-                            updateChapterDisplay(chapterInfo, currentWordPosition, chapterWordsCount);
+                            updateChapterDisplay(chapterInfo, currentWordIndex + 1, chapterWordsCount);
                             
                             // 更新单词显示
                             updateCurrentWordDisplay(currentWord);
@@ -735,27 +725,15 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
         }
         
         function updateWordDisplay() {
+            // 不再使用旧的 updateWordDisplay 函数，因为我们现在使用 updateCurrentWordDisplay
+            // 这个函数只在初始化时调用一次
             if (wordsData.length === 0) return;
             
-            const word = wordsData[currentWordIndex];
+            // 设置初始单词数据
+            currentWordData = wordsData[0];
             
-            // 创建字母分割显示
-            const wordNameElement = document.getElementById('wordName');
-            wordNameElement.innerHTML = '';
-            for (let i = 0; i < word.name.length; i++) {
-                const span = document.createElement('span');
-                span.className = 'letter';
-                span.textContent = word.name[i];
-                wordNameElement.appendChild(span);
-            }
-            
-            document.getElementById('usPhone').textContent = word.usphone || '';
-            document.getElementById('ukPhone').textContent = word.ukphone || '';
-            document.getElementById('wordTrans').textContent = word.trans ? word.trans.join(', ') : '';
-            
-            // 清空输入框
-            input.value = '';
-            updateHighlight('');
+            // 更新显示
+            updateCurrentWordDisplay(currentWordData);
         }
         
         function updateHighlight(inputText) {
