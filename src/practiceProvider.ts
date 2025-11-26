@@ -906,7 +906,7 @@ export class PracticeWebviewProvider implements vscode.WebviewViewProvider {
             input.value = '';
             
             // 根据正确性设置不同的显示时间
-            const displayTime = isCorrect ? 500 : 2000; // 正确0.5秒，错误2秒
+            const displayTime = isCorrect ? 200 : 500; // 正确0.2秒，错误0.5秒
             
             // 显示指定时间后跳转到下一个单词或恢复默写模式
             setTimeout(() => {
